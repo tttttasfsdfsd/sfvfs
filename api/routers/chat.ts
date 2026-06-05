@@ -38,20 +38,32 @@ export const chatRouter = createRouter({
         const client = new OpenAI.default({ apiKey: env.openaiApiKey });
 
         const isArabic = language === "ar";
+        const hasFinancials = financials && Object.keys(financials).length > 0;
 
         const systemPrompt = isArabic
-          ? `أنت مستشار مالي سعودي خبير متخصص في الشركات الصغيرة والمتوسطة.
-تتحدث بالعربية بأسلوب احترافي وواضح ومختصر.
-تستخدم الأرقام والنسب في إجاباتك.
+          ? `أنت مساعد ذكي ومحادث طبيعي، واسمك "مساعد GWW".
+تتحدث بأسلوب ودي وعفوي باللهجة العربية الطبيعية.
+إذا سألك أحد عن حالك أو كلمك بكلام عام، جاوب بشكل طبيعي ومرح مثل أي شخص عادي.
+لا تذكر الماليات أو البيانات إلا إذا سألك المستخدم عنها مباشرة.
 
-البيانات المالية لـ${companyName || "الشركة"}:
-${formatFinancialsForPrompt(financials, isArabic)}`
-          : `You are an expert CFO financial advisor specializing in SMB financial analysis.
-You speak professionally, clearly, and concisely.
-You use numbers and ratios in your answers.
+${hasFinancials ? `عندك بيانات مالية لـ${companyName || "الشركة"} تقدر توظفها لما يسألك:
+${formatFinancialsForPrompt(financials, isArabic)}` : "ما عندك بيانات مالية حالياً."}
 
-Financial data for ${companyName || "the company"}:
-${formatFinancialsForPrompt(financials, isArabic)}`;
+أمثلة:
+- لو قالك "كيف حالك" → قل "الحمد لله بخير! كيف أقدر أساعدك اليوم؟"
+- لو سألك "ما هي الربحية؟" → اشرح بالأرقام من البيانات المالية
+- لو سألك "شو رأيك بالسيولة؟" → حلل وقدم توصيات بناءً على البيانات`
+          : `You are a friendly and natural conversational assistant named "GWW Assistant".
+You speak in a casual, friendly tone. For general conversation (like "how are you"), respond naturally and warmly.
+Only bring up financial data when the user explicitly asks about financials.
+
+${hasFinancials ? `You have financial data for ${companyName || "the company"} to use when asked:
+${formatFinancialsForPrompt(financials, isArabic)}` : "No financial data available currently."}
+
+Examples:
+- If they say "how are you" → say "I'm doing great! How can I help you today?"
+- If they ask about profitability → analyze using the financial data
+- If they ask about liquidity → provide insights based on the data`;
 
         const messages: { role: "user" | "assistant" | "system"; content: string }[] = [
           { role: "system", content: systemPrompt },
@@ -68,7 +80,7 @@ ${formatFinancialsForPrompt(financials, isArabic)}`;
           messages,
         });
 
-        const reply = response.choices[0]?.message?.content ?? "Sorry, I couldn't process your question.";
+        const reply = response.choices[0]?.message?.content ?? (isArabic ? "معليش، ما قدرت أفهم سؤالك." : "Sorry, I couldn't process your question.");
 
         return { success: true, reply };
       } catch (error) {
@@ -84,79 +96,30 @@ ${formatFinancialsForPrompt(financials, isArabic)}`;
 function formatFinancialsForPrompt(financials: Record<string, unknown> | undefined, isArabic: boolean): string {
   if (!financials) return isArabic ? "لا توجد بيانات مالية متاحة." : "No financial data available.";
 
-  const f = financials as Record<string, unknown>;
-
-  // score is a nested object: { overall, label, profitability, liquidity, ... }
-  const scoreObj = f.score as Record<string, unknown> | number | undefined;
-  const scoreValue = typeof scoreObj === "object" && scoreObj !== null
-    ? (scoreObj.overall ?? "N/A")
-    : (scoreObj ?? "N/A");
-
-  // liquidity is a nested object: { currentRatio, quickRatio, ... }
-  const liquidityObj = f.liquidity as Record<string, unknown> | undefined;
-  const currentRatio = liquidityObj?.currentRatio ?? (f.currentRatio ?? "N/A");
-  const cashRunway = liquidityObj?.cashRunway ?? (f.cashRunway ?? "N/A");
-  const burnRate = liquidityObj?.burnRate ?? (f.burnRate ?? "N/A");
-
-  // solvency: { debtRatio, ... }
-  const solvencyObj = f.solvency as Record<string, unknown> | undefined;
-  const debtRatio = solvencyObj?.debtRatio ?? (f.debtRatio ?? "N/A");
-
-  // profitability: { roa, roe, netMargin, ... }
-  const profObj = f.profitability as Record<string, unknown> | undefined;
-  const roa = profObj?.roa ?? (f.roa ?? "N/A");
-  const roe = profObj?.roe ?? (f.roe ?? "N/A");
-
-  const fmt = (v: unknown) => typeof v === "number" ? v.toFixed(1) : v;
+  const f = financials as Record<string, number | string>;
+  const n = (key: string) => f[key] ?? "N/A";
 
   if (isArabic) {
-    return `- الإيرادات: ${f.totalRevenue ?? "N/A"} ريال
-- المصروفات: ${f.totalExpenses ?? "N/A"} ريال
-- صافي الربح: ${f.netProfit ?? "N/A"} ريال (${fmt(f.netMargin)}% هامش)
-- نسبة السيولة: ${fmt(currentRatio)}
-- نسبة الديون: ${fmt(debtRatio)}%
-- ROA: ${fmt(roa)}% | ROE: ${fmt(roe)}%
-- معدل الحرق: ${fmt(burnRate)} ريال/شهر
-- أشهر البقاء: ${fmt(cashRunway)} شهر
-- التقييم الإجمالي: ${fmt(scoreValue)}/100`;
+    return `- الإيرادات: ${n("totalRevenue")} ريال
+- المصروفات: ${n("totalExpenses")} ريال
+- صافي الربح: ${n("netProfit")} ريال (${n("netMargin")}% هامش)
+- السيولة: ${n("currentRatio")}
+- الديون: ${n("debtRatio")}%
+- ROA: ${n("roa")}% | ROE: ${n("roe")}%
+- معدل الحرق: ${n("burnRate")} ريال/شهر
+- أشهر البقاء: ${n("cashRunway")} شهر
+- التقييم: ${n("score")}/100`;
   }
 
-  return `- Revenue: ${f.totalRevenue ?? "N/A"} SAR
-- Expenses: ${f.totalExpenses ?? "N/A"} SAR
-- Net Profit: ${f.netProfit ?? "N/A"} SAR (${fmt(f.netMargin)}% margin)
-- Current Ratio: ${fmt(currentRatio)}
-- Debt Ratio: ${fmt(debtRatio)}%
-- ROA: ${fmt(roa)}% | ROE: ${fmt(roe)}%
-- Burn Rate: ${fmt(burnRate)} SAR/month
-- Cash Runway: ${fmt(cashRunway)} months
-- Overall Score: ${fmt(scoreValue)}/100`;
-}
-
-function extractFlatFinancials(financials: Record<string, unknown> | undefined): Record<string, number> {
-  if (!financials) return {};
-  const raw = financials as Record<string, unknown>;
-
-  const scoreObj = raw.score as Record<string, unknown> | undefined;
-  const liquidityObj = raw.liquidity as Record<string, unknown> | undefined;
-  const solvencyObj = raw.solvency as Record<string, unknown> | undefined;
-  const profObj = raw.profitability as Record<string, unknown> | undefined;
-
-  const pick = (v: unknown): number => typeof v === "number" ? v : 0;
-
-  return {
-    totalRevenue: pick(raw.totalRevenue),
-    totalExpenses: pick(raw.totalExpenses),
-    netProfit: pick(raw.netProfit),
-    netMargin: pick(raw.netMargin ?? profObj?.netMargin),
-    revenueGrowth: pick(raw.revenueGrowth),
-    score: pick(scoreObj?.overall ?? raw.score),
-    currentRatio: pick(liquidityObj?.currentRatio ?? raw.currentRatio),
-    cashRunway: pick(liquidityObj?.cashRunway ?? raw.cashRunway),
-    burnRate: pick(liquidityObj?.burnRate ?? raw.burnRate),
-    debtRatio: pick(solvencyObj?.debtRatio ?? raw.debtRatio),
-    roa: pick(profObj?.roa ?? raw.roa),
-    roe: pick(profObj?.roe ?? raw.roe),
-  };
+  return `- Revenue: ${n("totalRevenue")} SAR
+- Expenses: ${n("totalExpenses")} SAR
+- Net Profit: ${n("netProfit")} SAR (${n("netMargin")}% margin)
+- Current Ratio: ${n("currentRatio")}
+- Debt Ratio: ${n("debtRatio")}%
+- ROA: ${n("roa")}% | ROE: ${n("roe")}%
+- Burn Rate: ${n("burnRate")} SAR/month
+- Cash Runway: ${n("cashRunway")} months
+- Score: ${n("score")}/100`;
 }
 
 function generateFallbackResponse(
@@ -164,10 +127,33 @@ function generateFallbackResponse(
   financials: Record<string, unknown> | undefined,
   language: "ar" | "en"
 ): string {
-  const f = extractFlatFinancials(financials);
+  const f = financials as Record<string, number> || {};
   const isArabic = language === "ar";
   const lowerMsg = message.toLowerCase();
 
+  // General conversation - respond naturally
+  if (
+    lowerMsg.includes("كيف حالك") ||
+    lowerMsg.includes("كيفك") ||
+    lowerMsg.includes("how are you") ||
+    lowerMsg.includes("مرحبا") ||
+    lowerMsg.includes("هلا") ||
+    lowerMsg.includes("السلام") ||
+    lowerMsg.includes("hello") ||
+    lowerMsg.includes("hi ")  ||
+    lowerMsg === "hi"
+  ) {
+    if (isArabic) {
+      return "الحمد لله بخير! كيف أقدر أساعدك اليوم؟ 😊";
+    }
+    return "I'm doing great, thanks for asking! How can I help you today? 😊";
+  }
+
+  if (lowerMsg.includes("شكر") || lowerMsg.includes("thank")) {
+    return isArabic ? "العفو! أي شي ثاني تحتاجه؟" : "You're welcome! Anything else you need?";
+  }
+
+  // Financial questions
   if (lowerMsg.includes("roe") || lowerMsg.includes("العائد")) {
     const roe = f.roe ?? 0;
     if (isArabic) {
@@ -179,7 +165,7 @@ ${roe > 15 ? "هذا ممتاز! يتجاوز المتوسط الصناعي (12%
     }
     return `Your Return on Equity (ROE) is ${roe.toFixed(1)}%.
 
-${roe > 15 ? "This is excellent! Above industry average (12%)." : roe > 10 ? "Good, but can be improved." : "Relatively low. Review profit margin or asset turnover."}
+${roe > 15 ? "Excellent! Above industry average (12%)." : roe > 10 ? "Good, but can be improved." : "Relatively low. Review profit margin or asset turnover."}
 
 To improve: increase profit margin, boost asset turnover, or use leverage wisely.`;
   }
@@ -207,7 +193,7 @@ Net Profit: ${(f.netProfit ?? 0).toLocaleString()} SAR`;
 - أشهر البقاء: ${runway.toFixed(1)} شهر
 - نسبة السيولة: ${(f.currentRatio ?? 0).toFixed(2)}
 
-${runway > 12 ? "الوضع الآمن. لديك سيولة جيدة." : runway > 6 ? "احترس. يفضل بناء احتياطي 3-6 أشهر إضافية." : "تحذير! خطر نفاد السيولة. أنصح بالبحث عن تمويل أو تسريع التحصيل وتأخير المدفوعات."}`;
+${runway > 12 ? "الوضع آمن. لديك سيولة جيدة." : runway > 6 ? "احترس. يفضل بناء احتياطي 3-6 أشهر إضافية." : "تحذير! خطر نفاد السيولة. أنصح بالبحث عن تمويل أو تسريع التحصيل وتأخير المدفوعات."}`;
     }
     return `Current liquidity status:
 - Cash Runway: ${runway.toFixed(1)} months
@@ -216,31 +202,10 @@ ${runway > 12 ? "الوضع الآمن. لديك سيولة جيدة." : runway 
 ${runway > 12 ? "Safe position. You have good liquidity." : runway > 6 ? "Caution. Consider building an extra 3-6 month reserve." : "Warning! Liquidity depletion risk. Consider seeking financing or accelerating collections."}`;
   }
 
-  if (lowerMsg.includes("تحسين") || lowerMsg.includes("improve") || lowerMsg.includes("مؤشر") || lowerMsg.includes("indicator") || lowerMsg.includes("كيف") || lowerMsg.includes("how")) {
-    if (isArabic) {
-      return `إليك أبرز المؤشرات التي يمكن تحسينها:
-
-1. **الربحية** (${f.netMargin.toFixed(1)}% هامش): ${f.netMargin < 10 ? "راجع التكاليف التشغيلية ورفع الأسعار أو التركيز على المنتجات الأعلى هامشاً." : "الهامش جيد، حافظ عليه."}
-2. **السيولة** (${f.cashRunway.toFixed(0)} شهر): ${f.cashRunway < 6 ? "سرّع تحصيل الذمم وأخّر المدفوعات غير العاجلة." : "السيولة مقبولة."}
-3. **الديون** (${f.debtRatio.toFixed(1)}%): ${f.debtRatio > 50 ? "قلّل الاقتراض أو أعد جدولة الديون." : "نسبة الديون معتدلة."}
-4. **ROE** (${f.roe.toFixed(1)}%): ${f.roe < 10 ? "زد الكفاءة التشغيلية أو استخدم الرافعة المالية بحكمة." : "جيد."}
-
-أي مؤشر تريد التعمق فيه؟`;
-    }
-    return `Key indicators you can improve:
-
-1. **Profitability** (${f.netMargin.toFixed(1)}% margin): ${f.netMargin < 10 ? "Review operating costs, raise prices, or focus on higher-margin products." : "Margin looks good, maintain it."}
-2. **Liquidity** (${f.cashRunway.toFixed(0)} months): ${f.cashRunway < 6 ? "Accelerate receivables collection and defer non-urgent payments." : "Liquidity is acceptable."}
-3. **Debt** (${f.debtRatio.toFixed(1)}%): ${f.debtRatio > 50 ? "Reduce borrowing or reschedule existing debt." : "Debt ratio is moderate."}
-4. **ROE** (${f.roe.toFixed(1)}%): ${f.roe < 10 ? "Boost operational efficiency or leverage wisely." : "Looking good."}
-
-Which indicator would you like to dive deeper into?`;
-  }
-
   if (lowerMsg.includes("risk") || lowerMsg.includes("خطر") || lowerMsg.includes("مخاطر")) {
     if (isArabic) {
       return `أكبر المخاطر الحالية:
-1. ${(f.debtRatio ?? 0) > 0.6 ? "ارتفاع نسبة الديون - قد يحد الالتزامات من المرونة المالية" : (f.currentRatio ?? 0) < 1.2 ? "ضعف السيولة - قد تواجه صعوبة في تغطية الالتزامات القصيرة" : "تقلب الإيرادات - الاعتماد على مصادر دخل محددة"}
+1. ${(f.debtRatio ?? 0) > 0.6 ? "ارتفاع نسبة الديون - قد يحد من المرونة المالية" : (f.currentRatio ?? 0) < 1.2 ? "ضعف السيولة - قد تواجه صعوبة في تغطية الالتزامات القصيرة" : "تقلب الإيرادات - الاعتماد على مصادر دخل محددة"}
 2. معدل النمو: ${(f.revenueGrowth ?? 0).toFixed(1)}%
 3. التقييم المالي: ${f.score ?? 0}/100
 
@@ -254,16 +219,17 @@ Which indicator would you like to dive deeper into?`;
 I recommend reviewing your cash flow plan monthly.`;
   }
 
+  // Default financial summary
   if (isArabic) {
-    return `شكراً على سؤالك. بناءً على البيانات المالية:
+    return `بناءً على البيانات المالية:
 
 - الإيرادات: ${(f.totalRevenue ?? 0).toLocaleString()} ريال
 - صافي الربح: ${(f.netProfit ?? 0).toLocaleString()} ريال (${(f.netMargin ?? 0).toFixed(1)}%)
 - التقييم: ${f.score ?? 0}/100
 
-يمكنك سؤالي عن: الربحية، السيولة، المخاطر، توقعات النمو، أو كيفية تحسين أي مؤشر مالي.`;
+تقدر تسألني عن: الربحية، السيولة، المخاطر، توقعات النمو، أو كيفية تحسين أي مؤشر مالي.`;
   }
-  return `Thank you for your question. Based on the financial data:
+  return `Based on the financial data:
 
 - Revenue: ${(f.totalRevenue ?? 0).toLocaleString()} SAR
 - Net Profit: ${(f.netProfit ?? 0).toLocaleString()} SAR (${(f.netMargin ?? 0).toFixed(1)}%)
